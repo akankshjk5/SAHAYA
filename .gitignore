@@ -22,3 +22,9 @@ keystore.properties
 # OS
 .DS_Store
 Thumbs.db
+
+# Cloud Functions
+functions/node_modules/
+functions/package-lock.json
+firebase-debug.log
+.firebase/

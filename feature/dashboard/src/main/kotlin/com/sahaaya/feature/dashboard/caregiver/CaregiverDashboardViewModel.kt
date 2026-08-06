@@ -13,6 +13,7 @@ import com.sahaaya.domain.usecase.event.ObserveCaregiverTimelineUseCase
 import com.sahaaya.domain.usecase.pairing.ObserveCaregiverPatientsUseCase
 import com.sahaaya.domain.usecase.pairing.RevokePairingUseCase
 import com.sahaaya.domain.usecase.profile.ObserveCaregiverProfileUseCase
+import com.sahaaya.feature.dashboard.alerts.InAppAlertNotifier
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -52,6 +53,7 @@ class CaregiverDashboardViewModel @Inject constructor(
     observeCaregiverProfile: ObserveCaregiverProfileUseCase,
     observePatients: ObserveCaregiverPatientsUseCase,
     observeTimeline: ObserveCaregiverTimelineUseCase,
+    private val alertNotifier: InAppAlertNotifier,
     private val revokePairingUseCase: RevokePairingUseCase,
     private val signOutUseCase: SignOutUseCase,
 ) : ViewModel() {
@@ -81,7 +83,14 @@ class CaregiverDashboardViewModel @Inject constructor(
                     user = snapshot.user,
                     profile = snapshot.profile,
                     patients = patients,
-                    recentEvents = events.sortedByDescending { it.occurredAtEpochMillis },
+                    recentEvents = events.sortedByDescending { it.occurredAtEpochMillis }
+                        .also {
+                            // Spark-plan fallback: raise a local notification for
+                            // anything new while the app is running. The Cloud
+                            // Function in functions/ is the real delivery path -
+                            // see InAppAlertNotifier for why both exist.
+                            alertNotifier.notifyNewEvents(it)
+                        },
                     isLoading = false,
                     errorMessage = error,
                     unlinkingPairingId = unlinkingId,

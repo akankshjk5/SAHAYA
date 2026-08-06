@@ -35,6 +35,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":common"))
     implementation(project(":domain"))
+    implementation(project(":firebase"))
     implementation(project(":feature:monitoring"))
 
     implementation(platform(libs.androidx.compose.bom))
