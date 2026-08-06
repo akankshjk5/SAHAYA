@@ -35,6 +35,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":common"))
     implementation(project(":domain"))
+    implementation(project(":firebase"))
 
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.hilt.work)
