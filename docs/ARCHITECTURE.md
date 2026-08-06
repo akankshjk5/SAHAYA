@@ -10,10 +10,11 @@ every structural decision:
    reported. So failures are values that must be handled, not exceptions that
    can be forgotten, and every collection name is a constant rather than a
    string literal.
-2. **Phase 3 must not require a rewrite.** Fall detection, geofencing,
+2. **Later phases must not require a rewrite.** Fall detection, geofencing,
    inactivity monitoring and reminders all need the same substrate: an identity,
-   a caregiver link, a push token and a device that can write events. Phase 2
-   builds exactly that substrate and nothing that would get in its way.
+   a caregiver link, a push token and a device that can write events. Phases 1
+   and 2 built exactly that; Phase 3 then landed on it without moving anything.
+   The "Extension points" table below records which seam each feature used.
 
 ## Layers
 
@@ -45,13 +46,19 @@ every structural decision:
                     │  Repository implementations  │  Hilt bindings
                     └───────────────┬──────────────┘
                                     │
-                    ┌───────────────▼──────────────┐
-                    │         :firebase            │  The ONLY module that
-                    │  Auth, Firestore, Messaging  │  imports com.google.firebase
-                    └──────────────────────────────┘
+       ┌────────────────────────────┴──────────────────────────┐
+       │                                                        │
+┌──────▼───────────────────────┐              ┌─────────────────▼──────────┐
+│         :firebase            │              │          :sensor           │
+│  Auth, Firestore, Messaging  │              │  Accelerometer, geofence,  │
+│  The ONLY module importing   │              │  activity, location.       │
+│  com.google.firebase         │              │  No Firebase, no UI.       │
+└──────────────────────────────┘              └────────────────────────────┘
 
   :core    — Outcome, AppError, DispatcherProvider, Validators (pure Kotlin)
   :common  — Material 3 design system, accessible components (Compose)
+
+  Feature modules: auth · dashboard · profile · pairing · monitoring · medication
 ```
 
 ### The dependency rule
@@ -71,11 +78,14 @@ a screen owned by `:feature:profile`, it takes a lambda; `:app` supplies it.
 | `:domain` | Kotlin JVM | Models, repository interfaces, use cases |
 | `:data` | Android lib | Repository implementations, DTO mappers, Hilt bindings |
 | `:firebase` | Android lib | Auth/Firestore/FCM data sources, error mapping, collection constants, FCM service |
+| `:sensor` | Android lib | Accelerometer fall engine, geofencing, activity recognition, location |
 | `:common` | Android lib | Theme, typography, spacing, shared composables |
 | `:feature:auth` | Android lib | Role selection, register, sign in, password reset |
 | `:feature:dashboard` | Android lib | Patient and caregiver home screens |
 | `:feature:profile` | Android lib | Both profiles, emergency contacts |
 | `:feature:pairing` | Android lib | Code generation and redemption |
+| `:feature:monitoring` | Android lib | Foreground service, fall countdown, SOS, settings, demo mode |
+| `:feature:medication` | Android lib | Medicines, reminders, dose history |
 | `:app` | Application | `SahaayaApplication`, `MainActivity`, root `NavHost` |
 
 ## Patterns
@@ -115,21 +125,27 @@ Reads are `Flow` because Firestore pushes: a caregiver editing a patient's
 address should change the patient's screen without a refresh. Writes are
 suspend functions returning `Outcome`.
 
-## Extension points for Sahaaya 360
+## Extension points
 
-Nothing below is implemented. These are the seams left open so it can be, and
-the reasons the seams are where they are.
+Phase 3 shipped through these seams without changing the architecture:
+
+| Phase 3 feature | Where it landed | Seam it used |
+|---|---|---|
+| Fall detection | `:sensor` + `:feature:monitoring` | `events` collection name and rules were already fixed |
+| Geofencing | `MonitoringSettings.safeZone` | `SettingsRepository` contract in `:domain` |
+| Inactivity | `InactivityCheckWorker` | `DementiaStage`, captured in Phase 2 for exactly this |
+| Medication | `:feature:medication` | `AlarmManager`/`WorkManager`, declared in the Phase 1 stack |
+| Alert delivery | `functions/index.js` | `pairings` + `users.fcmTokens`, populated since Phase 2 |
+
+Still open for Phase 4+:
 
 | Phase | Where it plugs in | Why it already fits |
 |---|---|---|
-| Fall detection | New `:feature:monitoring` + `patients/{uid}/events` | Collection name is fixed in `FirestoreCollections`, and its security rules are already written and closed |
-| GPS geofencing | `PatientProfile` gains a safe-zone field; a `GeofenceRepository` joins `:domain` | Profile document and its rules already exist and are caregiver-readable |
-| Inactivity | Same event collection; threshold defaults keyed off `DementiaStage` | `DementiaStage` is captured in Phase 2 for exactly this |
-| Medication reminders | New use cases over a `reminders` sub-collection | `AlarmManager`/`WorkManager` already declared in the tech stack |
-| Alert delivery | Cloud Function reading `pairings` + `users.fcmTokens` | Both are populated from Phase 2 on; tokens are registered at sign-up, not on first alert |
-| Escalation | `EmergencyContact.priority` walked in order | Priority is a stable integer, not a UI list position |
-| Caregiver handover | `CaregiverProfile.isAvailableForAlerts` | Recorded and editable in Phase 2 |
-| Doctor / hospital portal | New `Role` entries | Every role decision is an exhaustive `when` over `Role`, so the compiler will point at each place needing a new branch |
+| Escalation chain | `EmergencyContact.priority` walked in order | Priority is a stable integer, not a UI list position |
+| Caregiver handover | `CaregiverProfile.isAvailableForAlerts` | Recorded and editable since Phase 2 |
+| ML fall classifier | Alongside `FallDetectionEngine` | The engine is a pure class fed samples; a model can consume the same stream |
+| Analytics | `events` + `doses` history | Both are append-only and already accumulating |
+| Doctor / hospital portal | New `Role` entries | Every role decision is an exhaustive `when` over `Role`, so the compiler points at each place needing a new branch |
 
 ### What would change
 
@@ -139,9 +155,9 @@ precisely the places that need a decision, rather than silently defaulting.
 
 ## Deliberate omissions
 
-- **No `build-logic` convention plugins.** At nine modules the duplication in
-  the build files is smaller than the indirection would cost. Worth revisiting
-  past roughly fifteen.
+- **No `build-logic` convention plugins.** At twelve modules the duplication in
+  the build files is still smaller than the indirection would cost. Worth
+  revisiting past roughly fifteen.
 - **No dynamic colour.** Emergency red carries meaning; letting the wallpaper
   repaint it would break the one visual rule the app relies on.
 - **No offline write queue of our own.** Firestore's persistence already does

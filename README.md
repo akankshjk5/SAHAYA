@@ -2,9 +2,10 @@
 
 **An Intelligent Co-Care System for Dementia Monitoring**
 
-Sahaaya (*sahāya* — support) is an Android app that turns the phone a family
-already owns into a passive monitoring system for someone living with dementia.
-It does not replace the caregiver. It stands beside them.
+Sahaaya (*sahāya* — support) turns the Android phone a family already owns into
+a monitoring system for someone living with dementia. It watches for falls,
+wandering, prolonged inactivity and missed medicine, and reaches the caregiver
+when something happens. It does not replace the caregiver. It stands beside them.
 
 > Major Project — NMAM Institute of Technology, Nitte
 > Department of Information Science & Engineering · 7th Semester · Team 36
@@ -15,60 +16,104 @@ It does not replace the caregiver. It stands beside them.
 
 ## The problem
 
-Existing dementia-monitoring products each solve one risk — a fall, or a
-wander, or a missed dose — usually on hardware most Indian families do not own,
-and almost always stopping short of the person who has to act. The caregiver
-finds out late, or not at all.
+Existing dementia-monitoring products each solve one risk — a fall, or a wander,
+or a missed dose — usually on hardware most Indian families do not own, and
+almost always stopping short of the person who has to act. The caregiver finds
+out late, or not at all.
 
-Sahaaya puts fall detection, safe-zone monitoring, inactivity detection and
-medication reminders in one app, on an ordinary Android phone, with the
-caregiver connected to all of it.
+Sahaaya puts all four in one app, on an ordinary phone, with the caregiver
+connected to every one of them.
 
 ## Status
 
 | Phase | Scope | State |
 |---|---|---|
-| **Phase 1** | Multi-module architecture, Firebase, Hilt, Material 3 design system | ✅ Complete |
-| **Phase 2** | Authentication, roles, dashboards, profiles, emergency contacts, patient↔caregiver pairing | ✅ Complete |
-| Phase 3 | Fall detection, GPS geofencing, inactivity detection, medication reminders | Planned |
+| **Phase 1** | Multi-module architecture, Firebase, Hilt, Material 3 design system | ✅ |
+| **Phase 2** | Auth, roles, dashboards, profiles, emergency contacts, pairing | ✅ |
+| **Phase 3** | Fall detection, geofencing, inactivity, medication, SOS, timeline | ✅ |
 | Phase 4+ | AI prediction, smartwatch, analytics, clinician portal | Planned |
 
-Phases 1 and 2 build the substrate every later phase needs: an identity, a
-consented caregiver link, a live push token and a device that can write events.
-Nothing in Phase 3 requires the architecture to change — see
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#extension-points-for-sahaaya-360).
+**This is a working MVP.** 12 Gradle modules, 51 unit tests, `assembleDebug`
+green.
 
-## What works today
+---
 
-**Both roles**
-- Email/password registration and sign-in, with a permanent role chosen at sign-up
-- Password reset
-- Live profile editing, synchronised across devices through Firestore
-- Dark mode, and a type ramp and touch targets sized for older users
+## What it does
 
-**Patient**
-- Dashboard leading with who is watching over them, in plain words
-- Profile with clinical detail: stage, diagnosis date, allergies, notes, address
-- Up to five emergency contacts in a defined calling order
-- Generate a 15-minute pairing code to read out to a caregiver
-- See every linked caregiver, and remove any of them
+### Fall detection
+Three-stage state machine on the accelerometer, sampled every 20 ms: near free
+fall → impact above a configurable threshold → **stillness in a new
+orientation**. That last stage is the point — checking the impact spike alone is
+what gives naive detectors their false-alarm rate, because setting a phone down
+hard produces the same spike.
 
-**Caregiver**
-- Dashboard listing linked patients
-- Link a patient by entering their code
-- Read-only view of a linked patient's profile and emergency contacts
-- Unlink, with confirmation
-- "Available for alerts" switch for handover between caregivers
+A detected fall opens a 5-second countdown over the lock screen. The event is
+written to Firestore **before** the countdown and withdrawn if the patient
+cancels, so a phone that dies on impact has already reported the fall.
 
-## Screens
+Three sensitivity levels. 10 unit tests cover walking, sitting still, a dropped
+phone, a caught stumble and free fall with no impact — all correctly rejected.
 
-| | Patient | Caregiver |
-|---|---|---|
-| **Auth** | Role selection → Register → Sign in → Forgot password | same |
-| **Home** | Care circle, profile prompt, quick actions | Linked patients, add patient |
-| **Profile** | Editable, incl. clinical detail | Editable, incl. availability |
-| **Pairing** | Show code + linked caregivers | Enter code |
-| **Contacts** | Add / edit / delete, priority order | Read-only view |
+### GPS geofencing
+A safe zone the patient sets by standing where the centre should be. Registered
+with the OS geofencing service rather than polled, EXIT transitions only, with a
+loitering delay so GPS jitter across the boundary stays quiet. Radius floor is
+100 m because below that indoor drift manufactures exits that never happened.
+
+### Inactivity
+Activity Transition API resets a movement clock; a periodic worker compares
+elapsed time against a configurable timeout. Warning severity, not critical — a
+caregiver must be able to sleep through this and still be woken by a fall.
+
+### Medication reminders
+Exact alarms at each dose time, with **Taken** and **Skip** as notification
+actions so answering costs one tap from the lock screen. Unanswered doses become
+missed-dose events through an hourly sweep. Skipped and missed are stored
+separately — a patient who declines has told us something, one who never
+answered has not.
+
+### Emergency SOS
+Press and hold for 3 seconds, with a filling ring and a haptic tick each second.
+Hold rather than tap, because it sits where a pocket will brush against it.
+Sends location, timestamp and patient name.
+
+### Caregiver dashboard
+Live Firestore listeners. Outstanding alerts are the first thing on the screen —
+nobody should scroll past a profile card during an emergency. Summary cards per
+type, a newest-first timeline, and event detail with a hand-off to a maps app.
+
+### Developer mode
+Debug builds only. Simulates each detector by calling **the same use case the
+sensor calls** — same Firestore write, same rules, same notification. Nothing is
+mocked. If a simulated fall reaches the caregiver, a real one will too.
+
+---
+
+## Architecture
+
+```
+:app                  Application, MainActivity, root NavHost, session routing
+:core                 Outcome/AppError, dispatchers, validators   (pure Kotlin)
+:domain               Models, repository contracts, use cases     (pure Kotlin)
+:data                 Repository implementations, DTO mapping, DI bindings
+:firebase             Auth/Firestore/FCM sources, error mapping, security rules
+:sensor               Accelerometer, geofencing, activity recognition, location
+:common               Material 3 design system, accessible components
+:feature:auth         Role selection, register, sign in, reset
+:feature:dashboard    Both home screens, alert timeline, event detail
+:feature:profile      Both profiles, emergency contacts
+:feature:pairing      Code generation and redemption
+:feature:monitoring   Foreground service, fall countdown, SOS, settings, demo
+:feature:medication   Medicines, reminders, dose history
+functions/            Cloud Function: FCM fan-out to caregivers
+docs/                 Architecture, Firebase model, navigation, demo, roadmap
+```
+
+Dependencies point inward. `:domain` knows nothing about Android or Firebase;
+`:firebase` is the only module importing `com.google.firebase`; feature modules
+never depend on each other — `:app` joins them with lambdas.
+
+Full detail: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**
 
 ## Tech stack
 
@@ -79,13 +124,13 @@ Nothing in Phase 3 requires the architecture to change — see
 | Architecture | Clean Architecture · MVVM · Repository pattern |
 | DI | Hilt 2.57.2 (KSP) |
 | Async | Coroutines + Flow / StateFlow |
-| Navigation | Navigation Compose |
-| Backend | Firebase Auth · Cloud Firestore · Cloud Messaging |
+| Sensors | SensorManager, Geofencing API, Activity Recognition API |
+| Background | Foreground Service, AlarmManager, WorkManager |
+| Backend | Firebase Auth · Cloud Firestore · Cloud Messaging · Cloud Functions |
 | Build | AGP 8.13.2 · Gradle 8.14.3 · version catalog |
 | SDK | min 26 (Android 8.0) · target/compile 36 |
 
-Everything in the stack is free at our scale and needs no hardware beyond the
-phone — which is what makes the system deployable in a real household.
+---
 
 ## Getting started
 
@@ -96,75 +141,144 @@ git clone https://github.com/hgibbani/majorprojectSahaaya.git
 cd majorprojectSahaaya
 ```
 
-Then add your Firebase config — the app will not build without it:
+### 1. Firebase — the app will not build without this
 
-1. Create a Firebase project and add an Android app with package name
-   `com.sahaaya.app`
-2. Download `google-services.json` into `app/`
-3. Enable **Email/Password** auth and **Firestore**
-4. Deploy the rules: `firebase deploy --only firestore:rules`
+1. Create a project at <https://console.firebase.google.com>
+2. **Add app → Android**, package name **`com.sahaaya.app`**
+3. Download `google-services.json` into `app/`
+   (`app/google-services.json.template` shows the expected shape)
+4. Enable **Authentication → Email/Password**
+5. Create a **Firestore** database in *production* mode — not test mode, which
+   is world-readable, and this database holds medical information
 
-Full walkthrough: **[docs/FIREBASE.md](docs/FIREBASE.md)**
+### 2. Deploy rules and indexes
+
+```bash
+firebase login
+firebase use --add        # select your project
+firebase deploy --only firestore:rules,firestore:indexes
+```
+
+The indexes are not optional. Without them the caregiver timeline fails at
+runtime with `FAILED_PRECONDITION`.
+
+### 3. Cloud Function — optional, needs the Blaze plan
+
+```bash
+cd functions && npm install && cd ..
+firebase deploy --only functions
+```
+
+Without it, alerts still reach a caregiver whose **app is open** (see
+[docs/DEMO.md](docs/DEMO.md#a-note-on-delivery)). With it, they arrive on a
+locked phone. Blaze is free at this volume but requires a card on file.
+
+### 4. Build and run
 
 ```bash
 ./gradlew assembleDebug     # build
-./gradlew test              # unit tests
+./gradlew test              # 51 unit tests
 ./gradlew installDebug      # install on a connected device
 ```
 
-To try pairing you need two accounts — register a patient and a caregiver, then
-use the code from the patient's "Link a caregiver" screen. Two devices, or one
-device and an emulator, work equally well.
+Full Firebase walkthrough: **[docs/FIREBASE.md](docs/FIREBASE.md)**
 
-## Project structure
+### 5. Permissions to grant on the patient device
+
+| Permission | Needed for | Note |
+|---|---|---|
+| Notifications | Every alert | Requested on first launch |
+| Location — **Allow all the time** | Geofencing | Must be granted separately after foreground location; Android silently denies it otherwise |
+| Physical activity | Inactivity detection | Android 10+ |
+| Alarms & reminders | Exact dose reminders | Android 14 does not grant by default; the app degrades to inexact and says so |
+
+---
+
+## Trying it
+
+You need **two accounts** — register one patient and one caregiver. Two devices,
+or one device and an emulator.
 
 ```
-:app                  Application, MainActivity, root NavHost, session routing
-:core                 Outcome/AppError, dispatchers, validators   (pure Kotlin)
-:domain               Models, repository contracts, use cases     (pure Kotlin)
-:data                 Repository implementations, DTO mapping, DI bindings
-:firebase             Auth/Firestore/FCM sources, error mapping, security rules
-:common               Material 3 design system, accessible components
-:feature:auth         Role selection, register, sign in, reset
-:feature:dashboard    Patient and caregiver home screens
-:feature:profile      Both profiles, emergency contacts
-:feature:pairing      Code generation and redemption
-docs/                 Architecture, Firebase model, navigation, roadmap
+Patient signs in ──► Link a caregiver ──► reads out a 6-character code
+                                              │
+Caregiver signs in ──► Link a patient ────────┘
+                                              │
+                                              ▼
+Patient: Developer mode ──► Simulate a fall ──► 5s countdown ──► Firestore
+                                                                     │
+                                              Caregiver timeline ◄───┘
 ```
 
-Dependencies point inward. `:domain` knows nothing about Android or Firebase,
-and `:firebase` is the only module that imports `com.google.firebase`.
+Step-by-step demo script with timings and the questions to expect:
+**[docs/DEMO.md](docs/DEMO.md)**
+
+---
 
 ## Design decisions worth knowing
 
-Fuller reasoning lives in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the
-short version:
+Fuller reasoning in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the short
+version:
 
-- **Failures are values, not exceptions.** Every repository returns
-  `Outcome<T>` carrying an `AppError`. In an app where a swallowed exception
-  means a missed alert, the compiler should force the question.
+- **The fall event is written before the countdown, not after.** Waiting would
+  lose exactly the falls that matter most — the hardest ones, where nobody
+  reaches the phone afterwards. A cancelled event stays in the log, because a
+  pattern of cancelled falls means the sensitivity is wrong.
+- **Severity belongs to the event type, not the event.** A fall is always
+  urgent. Letting a detector downgrade one would eventually let a bug silence
+  it. Criticals bypass Do Not Disturb; warnings do not.
+- **Every alert goes through one use case.** `RaiseEventUseCase` is the only
+  path into the event log. A second path would diverge, and the divergence would
+  surface in the situation nobody is watching.
 - **Pairing is the consent record.** A caregiver reaches a patient's data only
-  while an `active` pairing exists. Revoking it revokes access server-side,
+  while an `active` pairing exists — revoking it cuts access server-side,
   immediately, without the caregiver's app cooperating.
-- **Identity is separate from clinical data.** `users/{uid}` holds a name and a
-  role; `patients/{uid}` holds the diagnosis. Being able to see one should not
-  imply being able to see the other.
-- **Codes exclude I, O, 0 and 1.** They are read aloud, over a phone, sometimes
-  by someone who is already confused.
-- **The type ramp is one step larger than Material 3's default** and nothing is
-  below 14sp; touch targets are 56dp rather than 48dp. The patient side is used
-  by people with reduced near vision and, often, tremor.
-- **No dynamic colour.** Red means emergency here. Letting the wallpaper
-  repaint it would break the one visual rule the app relies on.
+- **The event log is append-only.** Security rules pin `type`, `patientId` and
+  `occurredAt` on update; delete is denied for every party. The record of an
+  emergency is not the patient's to erase, and not the caregiver's either.
+- **Failures are values.** Every repository returns `Outcome<T>`. In an app
+  where a swallowed exception is a missed alert, the compiler should force the
+  question.
+- **Location is never streamed.** One point is attached to one event. A
+  continuous trail would be far more sensitive than anything the app needs.
+- **Detection runs on-device.** Only events leave the phone — never raw sensor
+  data, never video.
+- **Type is one step larger than Material 3's default**, nothing below 14sp,
+  touch targets 56dp not 48dp. The patient side is used by people with reduced
+  near vision and, often, tremor.
+
+## Testing
+
+```bash
+./gradlew test
+```
+
+51 unit tests. The ones worth looking at are in
+`sensor/src/test/.../FallDetectionEngineTest.kt` — the fall algorithm is a plain
+class with a `feed()` function precisely so it can be tested by replaying
+synthetic accelerometer traces rather than by repeatedly dropping a phone.
 
 ## Documentation
 
 | Document | Contents |
 |---|---|
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layers, module graph, patterns, extension points |
-| [FIREBASE.md](docs/FIREBASE.md) | Setup, every collection and field, security model, pairing sequence |
-| [NAVIGATION.md](docs/NAVIGATION.md) | Session states, auth flow, route map, back-stack rules |
+| [FIREBASE.md](docs/FIREBASE.md) | Setup, every collection and field, security model |
+| [NAVIGATION.md](docs/NAVIGATION.md) | Session states, auth flow, route map |
+| [DEMO.md](docs/DEMO.md) | Demo script, delivery paths, troubleshooting, likely questions |
 | [ROADMAP.md](docs/ROADMAP.md) | What each phase adds and where it plugs in |
+
+## Known limits
+
+Stated plainly, because a demo that oversells is worse than one that does not:
+
+- **Fall detection is validated against synthetic traces, not real falls.** The
+  thresholds come from published fall-detection work; they have not been tuned
+  against a real dataset on real bodies.
+- **Push to a closed app needs the Cloud Function deployed** (Blaze plan).
+- **No screenshots in this README yet** — they are added once the app has run on
+  a physical device with a real Firebase project.
+- Not clinically validated. Not a medical device.
 
 ## Licence
 

@@ -1,12 +1,23 @@
 # Roadmap
 
-Phases 1 and 2 are complete. This records what each later phase adds, where it
-attaches, and what Phase 2 deliberately put in place so that it can.
+Phases 1, 2 and 3 are complete. This records what shipped, and what each later
+phase adds.
 
-## Phase 3 — Detection
+## Phase 3 — Detection ✅ SHIPPED
 
-The point of the project. Everything before it exists so that these four can be
-built without restructuring anything.
+The point of the project. Everything before it existed so these could be built
+without restructuring anything, and none of it required an architectural change.
+
+| Feature | Where it lives |
+|---|---|
+| Fall detection | `:sensor/fall/FallDetectionEngine` + `:feature:monitoring` |
+| Geofencing | `:sensor/geofence` + `MonitoringSettings.safeZone` |
+| Inactivity | `:sensor/activity` + `InactivityCheckWorker` |
+| Medication | `:feature:medication` |
+| SOS | `:feature:monitoring/sos` |
+| Alert delivery | `functions/index.js` |
+
+The design notes below are kept for the reasoning behind each choice.
 
 ### Fall detection
 
@@ -17,8 +28,8 @@ built without restructuring anything.
 - **Why the confirmation window matters:** threshold-only detectors are what
   give existing products their false-alarm rate, and an alert that cries wolf
   gets muted — after which the system is worse than nothing.
-- **Writes to:** `patients/{uid}/events/{eventId}` — collection name already
-  fixed in `FirestoreCollections`, security rules already written and closed.
+- **Writes to:** `events/{eventId}` - top-level and keyed by patientId, so a
+  caregiver's timeline is a single query.
 
 ### GPS geofencing
 
@@ -41,7 +52,7 @@ built without restructuring anything.
 
 ### Alert delivery
 
-- A Cloud Function watching `patients/{uid}/events`, resolving active pairings,
+- A Cloud Function watching `events`, resolving active pairings,
   and sending to `users/{uid}.fcmTokens`.
 - Nothing about this needs Phase 2 to change: tokens are registered at sign-up
   rather than on first alert, so every account already has a live token before
@@ -49,7 +60,7 @@ built without restructuring anything.
 - Escalation walks `EmergencyContact.priority` in order, and skips caregivers
   with `isAvailableForAlerts = false`.
 
-## Phase 4 — Intelligence
+## Phase 4 — Intelligence (next)
 
 - On-device classifier (TensorFlow Lite) trained on public fall datasets, run
   alongside the threshold detector to cut false alarms further.
@@ -67,17 +78,28 @@ built without restructuring anything.
 - Hospital integration, smartwatch companion, voice assistant.
 - Predictive risk scoring over accumulated event history.
 
-## What Phase 2 deliberately left in place
+## Still reserved, still unused
 
 | Thing | Looks unused today | Exists because |
 |---|---|---|
-| `fcmTokens` as an array | Only registered, never sent to | A caregiver with a phone and a tablet must get alerts on both |
-| `patients/{uid}/events` rules | No events written yet | The collection is closed before the first write, not after |
-| `DementiaStage` | Only displayed | Phase 3 keys inactivity thresholds off it |
-| `EmergencyContact.priority` | Only ordering a list | Phase 3 walks it as an escalation chain |
-| `isAvailableForAlerts` | Only a switch | Phase 3 uses it to route alerts during handover |
-| `primaryCaregiverId` | Unset | Phase 3 alert ordering |
-| Emergency notification channel | No emergency notifications yet | Channels cannot be created retroactively for a notification already sent |
+| `EmergencyContact.priority` | Only orders a list | Phase 4 escalation walks it as a chain |
+| `isAvailableForAlerts` | Only a switch | Phase 4 uses it to route alerts during handover |
+| `primaryCaregiverId` | Unset | Phase 4 alert ordering |
+
+## Known gaps in the shipped MVP
+
+Recorded so they are not mistaken for finished work:
+
+- **Fall thresholds are validated against synthetic traces, not real falls.**
+  They come from published fall-detection work and are unit-tested for the right
+  *behaviour* (walking rejected, dropped phone rejected), but have not been tuned
+  against real bodies. This is the single most valuable thing Phase 4 can fix.
+- **Push to a killed app requires the Cloud Function deployed** (Blaze plan).
+  The in-app listener fallback only works while the caregiver app is running.
+- **No end-to-end instrumented tests.** The logic is unit-tested; the Firestore
+  round trip and the sensor-to-notification path are verified by hand.
+- **Time zones.** Dose times are minutes-past-midnight in device local time; a
+  patient who travels across a time zone would see reminders shift.
 
 ## Not planned
 

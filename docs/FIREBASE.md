@@ -31,18 +31,30 @@ Without the second registration the build fails at `processDebugGoogleServices`.
 
 ## Data model
 
-Five top-level collections. Identity is separated from clinical data so that
-security rules can grant a caregiver access to one without the other.
+Identity is separated from clinical data so that security rules can grant a
+caregiver access to one without the other.
 
 ```
 users/{uid}                                  identity + role
 patients/{uid}                               clinical detail
   └── emergencyContacts/{contactId}          who to call, in order
-  └── events/{eventId}                       (Phase 3) falls, geofence, inactivity
 caregivers/{uid}                             caregiver detail
 pairings/{patientId}_{caregiverId}           the consent record
 pairingCodes/{code}                          short-lived redemption codes
+settings/{patientId}                         monitoring thresholds + safe zone
+events/{eventId}                             falls, geofence, inactivity, SOS, missed doses
+medications/{medicationId}                   what to take and when
+doses/{medicationId}_{scheduledAt}           one row per scheduled occurrence
+notifications/{id}                           delivery log written by the Cloud Function
 ```
+
+Events, medications and doses are **top-level and keyed by `patientId`**, not
+nested under the patient. A caregiver looking after several people then gets one
+timeline from one `whereIn` query; a sub-collection would need one listener per
+patient and a client-side merge to order them.
+
+The composite indexes these queries need are in `firebase/firestore.indexes.json`.
+Deploy them, or the timeline fails at runtime with `FAILED_PRECONDITION`.
 
 ### `users/{uid}`
 
@@ -56,7 +68,7 @@ every launch and by every paired caregiver.
 | `displayName` | string | Shown to the other side of a pairing |
 | `role` | string | `patient` or `caregiver`. **Immutable** — enforced in rules |
 | `phoneNumber` | string? | |
-| `photoUrl` | string? | Reserved; not set in Phase 2 |
+| `photoUrl` | string? | Reserved; not set yet |
 | `fcmTokens` | array\<string\> | One per device. Array, not a single value, so a caregiver with a phone and a tablet gets alerts on both |
 | `createdAt` / `updatedAt` | number | Epoch millis |
 
@@ -65,15 +77,15 @@ every launch and by every paired caregiver.
 | Field | Type | Notes |
 |---|---|---|
 | `uid` | string | |
-| `dateOfBirth` | string? | Free text; not parsed in Phase 2 |
+| `dateOfBirth` | string? | Free text; not parsed |
 | `gender` | string | `female` / `male` / `other` / `unspecified` |
 | `bloodGroup` | string? | |
 | `address` | string? | Where a caregiver should go |
-| `diagnosisStage` | string | `early` / `moderate` / `advanced` / `unspecified`. Phase 3 keys inactivity thresholds off this |
+| `diagnosisStage` | string | `early` / `moderate` / `advanced` / `unspecified`. Informs sensible monitoring defaults |
 | `diagnosedOn` | string? | |
 | `medicalNotes` | string? | Max 1000 chars |
 | `allergies` | string? | Max 300 chars |
-| `primaryCaregiverId` | string? | Reserved for Phase 3 alert ordering |
+| `primaryCaregiverId` | string? | Reserved for alert ordering |
 | `updatedAt` | number | |
 
 ### `patients/{uid}/emergencyContacts/{contactId}`
@@ -81,7 +93,7 @@ every launch and by every paired caregiver.
 | Field | Type | Notes |
 |---|---|---|
 | `id`, `name`, `phoneNumber`, `relationship` | string | |
-| `priority` | number | Calling order; 1 is tried first. A stable integer, not a list position, because Phase 3 walks it |
+| `priority` | number | Calling order; 1 is tried first. A stable integer, not a list position, so the escalation chain can walk it |
 | `isPrimary` | boolean | Exactly one contact is primary; saving a new one demotes the old |
 
 Capped at five. An escalation chain nobody can recall the shape of is not a plan.
@@ -137,6 +149,11 @@ can reach a patient's data only while an `active` pairing document exists.**
 | `caregivers/{uid}` | Owner, or actively paired patient | Owner only |
 | `pairings/{id}` | Either participant | Caregiver creates; either revokes |
 | `pairingCodes/{code}` | `get` by exact id; `list` only your own | Patient creates; caregiver marks redeemed |
+| `settings/{patientId}` | Owner, or actively paired caregiver | Owner only |
+| `events/{eventId}` | Patient, or actively paired caregiver | Patient creates; append-only afterwards |
+| `medications/{id}` | Patient, or actively paired caregiver | Patient only; removal is a soft delete |
+| `doses/{id}` | Patient, or actively paired caregiver | Patient only |
+| `notifications/{id}` | The caregiver or patient named on it | Server only — the Admin SDK bypasses rules |
 
 Consequences worth stating explicitly:
 
@@ -147,6 +164,13 @@ Consequences worth stating explicitly:
 - A revoked pairing cannot be reactivated. Restoring access requires a fresh
   code, i.e. fresh consent from the patient.
 - Everything not explicitly matched is denied.
+- **The event log is append-only.** `type`, `patientId` and `occurredAt` are
+  pinned on update, so nobody can rewrite what happened — only record that it
+  was seen (caregiver) or withdrawn (patient). Delete is denied for every party:
+  the record of an emergency is not the patient's to erase, and not the
+  caregiver's either.
+- Only the patient's own device may create events about them, so a caregiver
+  cannot manufacture a fall on someone else's record.
 
 ## Pairing sequence
 
