@@ -22,6 +22,16 @@ object SahaayaNotificationChannels {
     /** Pairing activity, profile changes - things that can wait. */
     const val UPDATES_CHANNEL_ID = "sahaaya_updates"
 
+    /** Medication reminders on the patient's own phone. */
+    const val REMINDER_CHANNEL_ID = "sahaaya_reminders"
+
+    /**
+     * The permanent "monitoring is on" notice for the foreground service.
+     * IMPORTANCE_LOW so it sits silently in the shade: it is disclosure that
+     * the phone is watching, not an alert.
+     */
+    const val MONITORING_CHANNEL_ID = "sahaaya_monitoring"
+
     fun createAll(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
 
@@ -53,7 +63,28 @@ object SahaayaNotificationChannels {
             enableVibration(true)
         }
 
+        val reminders = NotificationChannel(
+            REMINDER_CHANNEL_ID,
+            "Medicine reminders",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Prompts to take a dose."
+            enableVibration(true)
+        }
+
+        val monitoring = NotificationChannel(
+            MONITORING_CHANNEL_ID,
+            "Monitoring status",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "Shows while fall detection is running."
+            setShowBadge(false)
+            enableVibration(false)
+        }
+
         manager.createNotificationChannel(emergency)
         manager.createNotificationChannel(updates)
+        manager.createNotificationChannel(reminders)
+        manager.createNotificationChannel(monitoring)
     }
 }

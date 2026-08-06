@@ -32,3 +32,5 @@ include(":feature:auth")
 include(":feature:dashboard")
 include(":feature:profile")
 include(":feature:pairing")
+include(":feature:monitoring")   // fall countdown, SOS, settings, demo mode
+include(":feature:medication")  // medicines, reminders, dose history
