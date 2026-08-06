@@ -30,11 +30,91 @@ object FirestoreCollections {
     const val EMERGENCY_CONTACTS = "emergencyContacts"
 
     /**
-     * Reserved for Phase 3: `patients/{uid}/events/{eventId}` holds fall,
-     * geofence and inactivity events. Declared now so the collection name is
-     * fixed before the security rules are written against it.
+     * `events/{eventId}` - falls, geofence exits, inactivity, SOS, missed doses.
+     *
+     * Top-level rather than a sub-collection of the patient, so a caregiver
+     * looking after several people gets one timeline from one query
+     * (`whereIn patientId`). A sub-collection would need one listener per
+     * patient and a client-side merge to order them.
      */
-    const val PATIENT_EVENTS = "events"
+    const val EVENTS = "events"
+
+    /** `medications/{medicationId}` - keyed by patientId for the same reason. */
+    const val MEDICATIONS = "medications"
+
+    /** `doses/{medicationId}_{scheduledAt}` - one row per scheduled occurrence. */
+    const val DOSES = "doses"
+
+    /**
+     * `notifications/{notificationId}` - the delivery log written by the Cloud
+     * Function. Kept so a caregiver can see that an alert was sent even if the
+     * push never arrived on their device.
+     */
+    const val NOTIFICATIONS = "notifications"
+
+    /** `settings/{patientId}` - monitoring thresholds and the safe zone. */
+    const val SETTINGS = "settings"
+}
+
+/** Field names on `events/{eventId}`. */
+object EventFields {
+    const val ID = "id"
+    const val PATIENT_ID = "patientId"
+    const val PATIENT_NAME = "patientName"
+    const val TYPE = "type"
+    const val SEVERITY = "severity"
+    const val STATUS = "status"
+    const val OCCURRED_AT = "occurredAt"
+    const val LATITUDE = "latitude"
+    const val LONGITUDE = "longitude"
+    const val ACCURACY = "accuracyMetres"
+    const val SUMMARY = "summary"
+    const val DETAILS = "details"
+    const val ACKNOWLEDGED_BY = "acknowledgedByCaregiverId"
+    const val ACKNOWLEDGED_AT = "acknowledgedAt"
+}
+
+/** Field names on `medications/{medicationId}`. */
+object MedicationFields {
+    const val ID = "id"
+    const val PATIENT_ID = "patientId"
+    const val NAME = "name"
+    const val DOSAGE = "dosage"
+    const val TIMES_OF_DAY = "timesOfDayMinutes"
+    const val SCHEDULE = "schedule"
+    const val DAYS_OF_WEEK = "daysOfWeek"
+    const val NOTES = "notes"
+    const val IS_ACTIVE = "isActive"
+    const val CREATED_AT = "createdAt"
+}
+
+/** Field names on `doses/{doseId}`. */
+object DoseFields {
+    const val ID = "id"
+    const val MEDICATION_ID = "medicationId"
+    const val PATIENT_ID = "patientId"
+    const val MEDICATION_NAME = "medicationName"
+    const val DOSAGE = "dosage"
+    const val SCHEDULED_AT = "scheduledAt"
+    const val STATUS = "status"
+    const val RESPONDED_AT = "respondedAt"
+}
+
+/** Field names on `settings/{patientId}`. */
+object SettingsFields {
+    const val PATIENT_ID = "patientId"
+    const val FALL_ENABLED = "fallDetectionEnabled"
+    const val FALL_SENSITIVITY = "fallSensitivity"
+    const val INACTIVITY_ENABLED = "inactivityDetectionEnabled"
+    const val INACTIVITY_TIMEOUT = "inactivityTimeoutMinutes"
+    const val GEOFENCE_ENABLED = "geofenceEnabled"
+    const val SAFE_ZONE_LAT = "safeZoneLatitude"
+    const val SAFE_ZONE_LON = "safeZoneLongitude"
+    const val SAFE_ZONE_RADIUS = "safeZoneRadiusMetres"
+    const val SAFE_ZONE_LABEL = "safeZoneLabel"
+    const val MEDICATION_REMINDERS_ENABLED = "medicationRemindersEnabled"
+    const val MISSED_DOSE_GRACE = "missedDoseGraceMinutes"
+    const val UPDATED_AT = "updatedAt"
 }
 
 /** Field names on `users/{uid}`. */

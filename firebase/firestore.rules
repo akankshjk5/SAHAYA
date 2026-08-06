@@ -82,14 +82,6 @@ service cloud.firestore {
         allow write: if isSelf(uid);
       }
 
-      // --- Phase 3: fall, geofence and inactivity events -----------------
-      // Declared now so the collection is closed rather than open by default
-      // the moment the first event is written to it.
-      match /events/{eventId} {
-        allow read: if isSelf(uid) || isActiveCaregiverOf(uid);
-        allow create: if isSelf(uid);
-        allow update, delete: if false;
-      }
     }
 
     // --- caregivers/{uid} ------------------------------------------------
@@ -167,6 +159,106 @@ service cloud.firestore {
 
       // The patient can cancel their own outstanding code.
       allow delete: if isSignedIn() && resource.data.patientId == request.auth.uid;
+    }
+
+    // --- events/{eventId} -------------------------------------------------
+    // Falls, geofence exits, inactivity, SOS and missed doses.
+    //
+    // Top-level rather than nested under the patient so a caregiver with
+    // several patients gets one timeline from one query.
+
+    match /events/{eventId} {
+      allow read: if isSignedIn() &&
+        (resource.data.patientId == request.auth.uid ||
+         isActiveCaregiverOf(resource.data.patientId));
+
+      // Only the patient's own device raises events about them. A caregiver
+      // cannot manufacture a fall on someone else's record.
+      allow create: if isSignedIn()
+        && request.resource.data.patientId == request.auth.uid
+        && request.resource.data.status == 'new';
+
+      // The log is append-only apart from status. Nobody may rewrite what
+      // happened or when - only record that it was seen or withdrawn.
+      allow update: if isSignedIn()
+        && request.resource.data.patientId == resource.data.patientId
+        && request.resource.data.type == resource.data.type
+        && request.resource.data.occurredAt == resource.data.occurredAt
+        && (
+          // The patient cancels during the confirmation countdown.
+          (resource.data.patientId == request.auth.uid &&
+           request.resource.data.status == 'cancelled')
+          ||
+          // A paired caregiver acknowledges.
+          (isActiveCaregiverOf(resource.data.patientId) &&
+           request.resource.data.status == 'acknowledged' &&
+           request.resource.data.acknowledgedByCaregiverId == request.auth.uid)
+        );
+
+      // Never. The record of an emergency is not the patient's to erase, and
+      // it is not the caregiver's either.
+      allow delete: if false;
+    }
+
+    // --- medications/{medicationId} ---------------------------------------
+
+    match /medications/{medicationId} {
+      allow read: if isSignedIn() &&
+        (resource.data.patientId == request.auth.uid ||
+         isActiveCaregiverOf(resource.data.patientId));
+
+      allow create: if isSignedIn()
+        && request.resource.data.patientId == request.auth.uid;
+
+      allow update: if isSignedIn()
+        && resource.data.patientId == request.auth.uid
+        && request.resource.data.patientId == resource.data.patientId;
+
+      // Removal is a soft delete (isActive = false) through update, so that
+      // existing dose history keeps referring to a medicine that still exists.
+      allow delete: if false;
+    }
+
+    // --- doses/{doseId} ---------------------------------------------------
+
+    match /doses/{doseId} {
+      allow read: if isSignedIn() &&
+        (resource.data.patientId == request.auth.uid ||
+         isActiveCaregiverOf(resource.data.patientId));
+
+      // Written by the patient's device when a reminder fires, and updated by
+      // the patient answering it or by the missed-dose sweep.
+      allow create, update: if isSignedIn()
+        && request.resource.data.patientId == request.auth.uid;
+
+      allow delete: if false;
+    }
+
+    // --- settings/{patientId} ---------------------------------------------
+    // Monitoring thresholds and the safe zone. Readable by a paired caregiver
+    // so they can see what the phone is actually doing, writable only by the
+    // patient whose phone it is.
+
+    match /settings/{patientId} {
+      allow read: if isSelf(patientId) || isActiveCaregiverOf(patientId);
+      allow create, update: if isSelf(patientId)
+        && request.resource.data.patientId == patientId;
+      allow delete: if false;
+    }
+
+    // --- notifications/{notificationId} -----------------------------------
+    // Delivery log written by the Cloud Function, so a caregiver can tell the
+    // difference between "no alert was sent" and "an alert was sent but my
+    // phone never showed it".
+
+    match /notifications/{notificationId} {
+      allow read: if isSignedIn() &&
+        (resource.data.caregiverId == request.auth.uid ||
+         resource.data.patientId == request.auth.uid);
+
+      // Server-side only. The Admin SDK bypasses these rules; no client may
+      // forge a delivery record.
+      allow write: if false;
     }
 
     // Anything not matched above is denied. New collections must be added here

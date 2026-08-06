@@ -3,13 +3,19 @@ package com.sahaaya.data.di
 import com.sahaaya.core.coroutines.DefaultDispatcherProvider
 import com.sahaaya.core.coroutines.DispatcherProvider
 import com.sahaaya.data.repository.AuthRepositoryImpl
+import com.sahaaya.data.repository.EventRepositoryImpl
+import com.sahaaya.data.repository.MedicationRepositoryImpl
 import com.sahaaya.data.repository.MessagingRepositoryImpl
 import com.sahaaya.data.repository.PairingRepositoryImpl
 import com.sahaaya.data.repository.ProfileRepositoryImpl
+import com.sahaaya.data.repository.SettingsRepositoryImpl
 import com.sahaaya.domain.repository.AuthRepository
+import com.sahaaya.domain.repository.EventRepository
+import com.sahaaya.domain.repository.MedicationRepository
 import com.sahaaya.domain.repository.MessagingRepository
 import com.sahaaya.domain.repository.PairingRepository
 import com.sahaaya.domain.repository.ProfileRepository
+import com.sahaaya.domain.repository.SettingsRepository
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -44,6 +50,18 @@ abstract class DataModule {
     @Binds
     @Singleton
     abstract fun bindMessagingRepository(impl: MessagingRepositoryImpl): MessagingRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindEventRepository(impl: EventRepositoryImpl): EventRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindMedicationRepository(impl: MedicationRepositoryImpl): MedicationRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindSettingsRepository(impl: SettingsRepositoryImpl): SettingsRepository
 }
 
 @Module
