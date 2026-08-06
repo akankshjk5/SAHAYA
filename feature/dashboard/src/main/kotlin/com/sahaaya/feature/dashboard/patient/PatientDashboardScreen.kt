@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.ContactPhone
-import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,12 +36,16 @@ import com.sahaaya.common.theme.SahaayaTheme
 import com.sahaaya.domain.model.PatientProfile
 import com.sahaaya.domain.model.Role
 import com.sahaaya.domain.model.User
+import com.sahaaya.feature.monitoring.sos.SosButton
 
 @Composable
 fun PatientDashboardScreen(
     onOpenProfile: () -> Unit,
     onOpenEmergencyContacts: () -> Unit,
     onOpenPairing: () -> Unit,
+    onOpenMedications: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenDemoMode: (() -> Unit)?,
     modifier: Modifier = Modifier,
     viewModel: PatientDashboardViewModel = hiltViewModel(),
 ) {
@@ -50,7 +56,12 @@ fun PatientDashboardScreen(
         onOpenProfile = onOpenProfile,
         onOpenEmergencyContacts = onOpenEmergencyContacts,
         onOpenPairing = onOpenPairing,
+        onOpenMedications = onOpenMedications,
+        onOpenSettings = onOpenSettings,
+        onOpenDemoMode = onOpenDemoMode,
+        onSos = viewModel::triggerSos,
         onSignOut = viewModel::signOut,
+        onMessageShown = viewModel::onMessageShown,
         modifier = modifier,
     )
 }
@@ -58,9 +69,10 @@ fun PatientDashboardScreen(
 /**
  * The patient's home screen.
  *
- * Kept deliberately short. Someone with moderate dementia should be able to
- * look at this and understand two things: who is looking after them, and that
- * the app is working. Everything else is one tap away, not on this screen.
+ * The SOS button is the first thing on it and the largest thing on it. Everything
+ * else - profile, medicines, settings - is a card below. Someone with moderate
+ * dementia should be able to look at this and find the way to get help without
+ * reading anything.
  */
 @Composable
 private fun PatientDashboardContent(
@@ -68,7 +80,12 @@ private fun PatientDashboardContent(
     onOpenProfile: () -> Unit,
     onOpenEmergencyContacts: () -> Unit,
     onOpenPairing: () -> Unit,
+    onOpenMedications: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenDemoMode: (() -> Unit)?,
+    onSos: () -> Unit,
     onSignOut: () -> Unit,
+    onMessageShown: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (state.isLoading) {
@@ -80,6 +97,9 @@ private fun PatientDashboardContent(
         title = state.user?.firstName?.let { "Hello, $it" } ?: "Sahaaya",
         modifier = modifier,
         actions = {
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Filled.Tune, contentDescription = "Monitoring settings")
+            }
             IconButton(onClick = onSignOut) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Logout,
@@ -88,22 +108,37 @@ private fun PatientDashboardContent(
             }
         },
     ) {
-        if (state.errorMessage != null) {
-            Banner(message = state.errorMessage)
+        if (state.errorMessage != null) Banner(message = state.errorMessage)
+        if (state.sosSentMessage != null) {
+            Banner(message = state.sosSentMessage, tone = BannerTone.Success)
         }
 
-        // Who is watching over me. This is the single most reassuring fact the
-        // screen can state, so it comes first and is stated in plain words.
+        Spacer(modifier = Modifier.height(Dimens.SpaceSm))
+
+        SosButton(
+            onTriggered = onSos,
+            isSending = state.isSendingSos,
+            enabled = !state.hasNoCaregiver,
+        )
+
+        if (state.hasNoCaregiver) {
+            Banner(
+                message = "Link a caregiver first - there is nobody to send an " +
+                    "emergency alert to yet.",
+                tone = BannerTone.Info,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(Dimens.SpaceSm))
+
+        // Who is watching over me. The most reassuring fact the screen can state.
         SahaayaCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Your care circle",
-                    style = MaterialTheme.typography.titleMedium,
-                )
+                Text(text = "Your care circle", style = MaterialTheme.typography.titleMedium)
                 StatusChip(
                     label = if (state.hasNoCaregiver) "Not linked" else "Linked",
                     tone = if (state.hasNoCaregiver) BannerTone.Info else BannerTone.Success,
@@ -125,22 +160,23 @@ private fun PatientDashboardContent(
                     )
                 }
                 Text(
-                    text = if (state.caregivers.size == 1) {
-                        "1 caregiver can see your profile and will be alerted if you need help."
-                    } else {
-                        "${state.caregivers.size} caregivers can see your profile and " +
-                            "will be alerted if you need help."
-                    },
+                    text = "They will be alerted if you fall, press SOS, or leave " +
+                        "your safe zone.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
 
+        val monitoringSummary = state.monitoringSummary
+        if (monitoringSummary != null) {
+            Banner(message = monitoringSummary, tone = BannerTone.Info)
+        }
+
         if (state.needsProfileCompletion) {
             Banner(
-                message = "Your profile is missing details a caregiver would need " +
-                    "in an emergency. Tap \"My profile\" to finish it.",
+                message = "Your profile is missing details a caregiver would need in " +
+                    "an emergency. Tap \"My profile\" to finish it.",
                 tone = BannerTone.Info,
             )
         }
@@ -154,6 +190,19 @@ private fun PatientDashboardContent(
         }
 
         Spacer(modifier = Modifier.height(Dimens.SpaceXs))
+
+        ActionCard(
+            title = "My medicines",
+            subtitle = if (state.pendingDoseCount > 0) {
+                "${state.pendingDoseCount} dose(s) waiting for you"
+            } else {
+                "Reminders and what you have taken"
+            },
+            icon = Icons.Filled.Medication,
+            onClick = onOpenMedications,
+            iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+            iconBackground = MaterialTheme.colorScheme.tertiaryContainer,
+        )
 
         ActionCard(
             title = "Link a caregiver",
@@ -184,19 +233,27 @@ private fun PatientDashboardContent(
             iconBackground = MaterialTheme.colorScheme.errorContainer,
         )
 
-        Spacer(modifier = Modifier.height(Dimens.SpaceSm))
-
-        Text(
-            text = "Fall detection, safe-zone alerts and medication reminders " +
-                "arrive in the next release. Your caregiver link and profile are " +
-                "what those features will use.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        ActionCard(
+            title = "Monitoring settings",
+            subtitle = "Fall sensitivity, safe zone and inactivity",
+            icon = Icons.Filled.Tune,
+            onClick = onOpenSettings,
         )
+
+        // Debug builds only - the callback is null in release, so the card is
+        // not composed at all.
+        if (onOpenDemoMode != null) {
+            ActionCard(
+                title = "Developer mode",
+                subtitle = "Simulate a fall, geofence exit, inactivity or SOS",
+                icon = Icons.Filled.BugReport,
+                onClick = onOpenDemoMode,
+            )
+        }
     }
 }
 
-@Preview(showBackground = true)
+@Preview(showBackground = true, heightDp = 1200)
 @Composable
 private fun PatientDashboardPreview() {
     SahaayaTheme {
@@ -214,7 +271,12 @@ private fun PatientDashboardPreview() {
             onOpenProfile = {},
             onOpenEmergencyContacts = {},
             onOpenPairing = {},
+            onOpenMedications = {},
+            onOpenSettings = {},
+            onOpenDemoMode = {},
+            onSos = {},
             onSignOut = {},
+            onMessageShown = {},
         )
     }
 }

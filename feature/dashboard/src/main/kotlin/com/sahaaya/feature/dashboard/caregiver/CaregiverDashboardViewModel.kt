@@ -7,7 +7,9 @@ import com.sahaaya.domain.model.CaregiverProfile
 import com.sahaaya.domain.model.Pairing
 import com.sahaaya.domain.model.User
 import com.sahaaya.domain.repository.AuthRepository
+import com.sahaaya.domain.model.HealthEvent
 import com.sahaaya.domain.usecase.auth.SignOutUseCase
+import com.sahaaya.domain.usecase.event.ObserveCaregiverTimelineUseCase
 import com.sahaaya.domain.usecase.pairing.ObserveCaregiverPatientsUseCase
 import com.sahaaya.domain.usecase.pairing.RevokePairingUseCase
 import com.sahaaya.domain.usecase.profile.ObserveCaregiverProfileUseCase
@@ -26,11 +28,22 @@ data class CaregiverDashboardUiState(
     val user: User? = null,
     val profile: CaregiverProfile? = null,
     val patients: List<Pairing> = emptyList(),
+    val recentEvents: List<HealthEvent> = emptyList(),
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
     val unlinkingPairingId: String? = null,
 ) {
     val hasNoPatients: Boolean get() = patients.isEmpty()
+
+    /** Events nobody has taken responsibility for yet. */
+    val unresolvedEvents: List<HealthEvent>
+        get() = recentEvents.filter { it.isUnresolved }
+
+    val hasCriticalUnresolved: Boolean
+        get() = unresolvedEvents.any { it.isCritical }
+
+    /** The three newest outstanding alerts, for the dashboard preview. */
+    val topUnresolved: List<HealthEvent> get() = unresolvedEvents.take(3)
 }
 
 @HiltViewModel
@@ -38,6 +51,7 @@ class CaregiverDashboardViewModel @Inject constructor(
     authRepository: AuthRepository,
     observeCaregiverProfile: ObserveCaregiverProfileUseCase,
     observePatients: ObserveCaregiverPatientsUseCase,
+    observeTimeline: ObserveCaregiverTimelineUseCase,
     private val revokePairingUseCase: RevokePairingUseCase,
     private val signOutUseCase: SignOutUseCase,
 ) : ViewModel() {
@@ -59,13 +73,15 @@ class CaregiverDashboardViewModel @Inject constructor(
             combine(
                 observeCaregiverProfile(uid),
                 observePatients(uid),
+                observeTimeline(uid),
                 transientError,
                 unlinking,
-            ) { snapshot, patients, error, unlinkingId ->
+            ) { snapshot, patients, events, error, unlinkingId ->
                 CaregiverDashboardUiState(
                     user = snapshot.user,
                     profile = snapshot.profile,
                     patients = patients,
+                    recentEvents = events.sortedByDescending { it.occurredAtEpochMillis },
                     isLoading = false,
                     errorMessage = error,
                     unlinkingPairingId = unlinkingId,

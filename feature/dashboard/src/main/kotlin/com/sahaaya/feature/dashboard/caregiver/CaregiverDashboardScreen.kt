@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,6 +31,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sahaaya.common.components.ActionCard
 import com.sahaaya.common.components.Banner
+import com.sahaaya.common.components.BannerTone
 import com.sahaaya.common.components.EmptyState
 import com.sahaaya.common.components.LoadingState
 import com.sahaaya.common.components.SahaayaCard
@@ -40,12 +42,17 @@ import com.sahaaya.domain.model.Pairing
 import com.sahaaya.domain.model.PairingStatus
 import com.sahaaya.domain.model.Role
 import com.sahaaya.domain.model.User
+import com.sahaaya.feature.dashboard.timeline.EventVisuals
+import com.sahaaya.feature.dashboard.timeline.formatRelativeTime
 
 @Composable
 fun CaregiverDashboardScreen(
     onOpenProfile: () -> Unit,
     onAddPatient: () -> Unit,
     onOpenPatient: (patientId: String) -> Unit,
+    onOpenPatientMedications: (patientId: String) -> Unit,
+    onOpenTimeline: () -> Unit,
+    onOpenEvent: (eventId: String) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: CaregiverDashboardViewModel = hiltViewModel(),
 ) {
@@ -56,6 +63,9 @@ fun CaregiverDashboardScreen(
         onOpenProfile = onOpenProfile,
         onAddPatient = onAddPatient,
         onOpenPatient = onOpenPatient,
+        onOpenPatientMedications = onOpenPatientMedications,
+        onOpenTimeline = onOpenTimeline,
+        onOpenEvent = onOpenEvent,
         onUnlinkPatient = viewModel::unlinkPatient,
         onSignOut = viewModel::signOut,
         modifier = modifier,
@@ -68,6 +78,9 @@ private fun CaregiverDashboardContent(
     onOpenProfile: () -> Unit,
     onAddPatient: () -> Unit,
     onOpenPatient: (String) -> Unit,
+    onOpenPatientMedications: (String) -> Unit,
+    onOpenTimeline: () -> Unit,
+    onOpenEvent: (String) -> Unit,
     onUnlinkPatient: (String) -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
@@ -93,6 +106,56 @@ private fun CaregiverDashboardContent(
             Banner(message = state.errorMessage)
         }
 
+        // Outstanding alerts come first and nothing competes with them. A
+        // caregiver opening this app during an emergency must not have to
+        // scroll past a profile card to find out what happened.
+        if (!state.hasNoPatients) {
+            if (state.unresolvedEvents.isEmpty()) {
+                Banner(
+                    message = "All clear. Nothing needs your attention.",
+                    tone = BannerTone.Success,
+                )
+            } else {
+                Banner(
+                    message = if (state.hasCriticalUnresolved) {
+                        "${state.unresolvedEvents.size} alert(s) need you now."
+                    } else {
+                        "${state.unresolvedEvents.size} alert(s) to review."
+                    },
+                    tone = if (state.hasCriticalUnresolved) {
+                        BannerTone.Error
+                    } else {
+                        BannerTone.Info
+                    },
+                )
+
+                state.topUnresolved.forEach { event ->
+                    ActionCard(
+                        title = event.type.displayName,
+                        subtitle = event.patientName.ifBlank { "Patient" } + " - " +
+                            formatRelativeTime(event.occurredAtEpochMillis),
+                        icon = EventVisuals.icon(event.type),
+                        onClick = { onOpenEvent(event.id) },
+                        iconTint = EventVisuals.contentColor(event.type),
+                        iconBackground = EventVisuals.containerColor(event.type),
+                    )
+                }
+            }
+
+            ActionCard(
+                title = "All alerts",
+                subtitle = if (state.recentEvents.isEmpty()) {
+                    "Nothing recorded yet"
+                } else {
+                    "${state.recentEvents.size} in recent history"
+                },
+                icon = Icons.Filled.Notifications,
+                onClick = onOpenTimeline,
+            )
+
+            Spacer(modifier = Modifier.height(Dimens.SpaceSm))
+        }
+
         Text(
             text = if (state.hasNoPatients) "Your patients" else
                 "Your patients (${state.patients.size})",
@@ -113,6 +176,7 @@ private fun CaregiverDashboardContent(
                     pairing = pairing,
                     isUnlinking = state.unlinkingPairingId == pairing.id,
                     onOpen = { onOpenPatient(pairing.patientId) },
+                    onOpenMedications = { onOpenPatientMedications(pairing.patientId) },
                     onUnlink = { onUnlinkPatient(pairing.id) },
                 )
             }
@@ -161,6 +225,7 @@ private fun PatientRow(
     pairing: Pairing,
     isUnlinking: Boolean,
     onOpen: () -> Unit,
+    onOpenMedications: () -> Unit,
     onUnlink: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -223,7 +288,10 @@ private fun PatientRow(
             }
         }
 
-        TextButton(onClick = onOpen) { Text("View profile") }
+        Row(modifier = Modifier.fillMaxWidth()) {
+            TextButton(onClick = onOpen) { Text("View profile") }
+            TextButton(onClick = onOpenMedications) { Text("Medicines") }
+        }
     }
 }
 
@@ -254,6 +322,9 @@ private fun CaregiverDashboardPreview() {
             onOpenProfile = {},
             onAddPatient = {},
             onOpenPatient = {},
+            onOpenPatientMedications = {},
+            onOpenTimeline = {},
+            onOpenEvent = {},
             onUnlinkPatient = {},
             onSignOut = {},
         )

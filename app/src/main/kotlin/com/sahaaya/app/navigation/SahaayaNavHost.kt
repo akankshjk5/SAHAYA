@@ -7,6 +7,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.sahaaya.app.BuildConfig
 import com.sahaaya.app.SessionState
 import com.sahaaya.common.components.LoadingState
 import com.sahaaya.domain.model.Role
@@ -15,6 +16,11 @@ import com.sahaaya.feature.auth.authGraph
 import com.sahaaya.feature.dashboard.DashboardRoutes
 import com.sahaaya.feature.dashboard.caregiverDashboard
 import com.sahaaya.feature.dashboard.patientDashboard
+import com.sahaaya.feature.dashboard.timelineScreens
+import com.sahaaya.feature.medication.MedicationRoutes
+import com.sahaaya.feature.medication.medicationScreens
+import com.sahaaya.feature.monitoring.MonitoringRoutes
+import com.sahaaya.feature.monitoring.monitoringScreens
 import com.sahaaya.feature.pairing.PairingRoutes
 import com.sahaaya.feature.pairing.pairingScreens
 import com.sahaaya.feature.profile.ProfileRoutes
@@ -30,6 +36,10 @@ private const val SPLASH_ROUTE = "splash"
  * all produce the same signal, and this one effect decides what happens - so
  * there is no path by which a signed-out user is left sitting on a dashboard,
  * or a signed-in patient lands on the caregiver side.
+ *
+ * This file is also the only place features are joined to each other. A
+ * dashboard that opens a profile screen does so through a lambda supplied here,
+ * which is what keeps `:feature:dashboard` from depending on `:feature:profile`.
  */
 @Composable
 fun SahaayaNavHost(
@@ -62,6 +72,8 @@ fun SahaayaNavHost(
         }
     }
 
+    val back: () -> Unit = { navController.popBackStack() }
+
     NavHost(
         navController = navController,
         startDestination = SPLASH_ROUTE,
@@ -74,14 +86,21 @@ fun SahaayaNavHost(
         authGraph(navController)
 
         patientDashboard(
-            onOpenProfile = {
-                navController.navigate(ProfileRoutes.ownPatientProfile())
-            },
+            onOpenProfile = { navController.navigate(ProfileRoutes.ownPatientProfile()) },
             onOpenEmergencyContacts = {
                 navController.navigate(ProfileRoutes.EMERGENCY_CONTACTS)
             },
-            onOpenPairing = {
-                navController.navigate(PairingRoutes.SHOW_CODE)
+            onOpenPairing = { navController.navigate(PairingRoutes.SHOW_CODE) },
+            onOpenMedications = {
+                navController.navigate(MedicationRoutes.ownMedications())
+            },
+            onOpenSettings = { navController.navigate(MonitoringRoutes.SETTINGS) },
+            // Null in a release build, so the card is never composed and the
+            // route below is never registered.
+            onOpenDemoMode = if (BuildConfig.DEBUG) {
+                { navController.navigate(MonitoringRoutes.DEMO) }
+            } else {
+                null
             },
         )
 
@@ -91,12 +110,36 @@ fun SahaayaNavHost(
             onOpenPatient = { patientId ->
                 navController.navigate(ProfileRoutes.patientProfile(patientId))
             },
+            onOpenPatientMedications = { patientId ->
+                navController.navigate(MedicationRoutes.patientMedications(patientId))
+            },
+            onOpenTimeline = { navController.navigate(DashboardRoutes.TIMELINE) },
+            onOpenEvent = { eventId ->
+                navController.navigate(DashboardRoutes.eventDetail(eventId))
+            },
         )
 
-        profileScreens(onNavigateBack = { navController.popBackStack() })
+        timelineScreens(
+            onNavigateBack = back,
+            onOpenEvent = { eventId ->
+                navController.navigate(DashboardRoutes.eventDetail(eventId))
+            },
+        )
+
+        profileScreens(onNavigateBack = back)
+
+        medicationScreens(onNavigateBack = back)
+
+        monitoringScreens(
+            onNavigateBack = back,
+            onOpenFallCountdown = { eventId ->
+                navController.navigate(MonitoringRoutes.fallCountdown(eventId))
+            },
+            includeDemoMode = BuildConfig.DEBUG,
+        )
 
         pairingScreens(
-            onNavigateBack = { navController.popBackStack() },
+            onNavigateBack = back,
             onLinked = {
                 navController.navigate(DashboardRoutes.CAREGIVER) {
                     popUpTo(DashboardRoutes.CAREGIVER) { inclusive = true }

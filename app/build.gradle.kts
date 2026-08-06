@@ -78,6 +78,9 @@ dependencies {
     implementation(project(":feature:dashboard"))
     implementation(project(":feature:profile"))
     implementation(project(":feature:pairing"))
+    implementation(project(":sensor"))
+    implementation(project(":feature:monitoring"))
+    implementation(project(":feature:medication"))
 
     // AndroidX
     implementation(libs.androidx.core.ktx)
@@ -98,9 +101,14 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.analytics)
 
+    // Background work
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.hilt.work)
+
     // DI
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
+    ksp(libs.androidx.hilt.compiler)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
