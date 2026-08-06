@@ -25,6 +25,7 @@ include(":common")     // shared UI: Material 3 design system, accessibility, co
 include(":domain")     // pure business layer: models, repository contracts, use cases
 include(":data")       // repository implementations, DTO mapping, DI bindings
 include(":firebase")   // Firebase infrastructure: Auth, Firestore, Cloud Messaging
+include(":sensor")     // accelerometer, geofencing, activity recognition, location
 
 // --- Features ------------------------------------------------------------
 include(":feature:auth")
