@@ -24,7 +24,11 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
+            // Deliberately no applicationIdSuffix. A suffix would make the debug
+            // build a different package name, which google-services.json would
+            // then have to carry a second registered client for. Side-by-side
+            // debug/release installs are not worth that setup step here; see
+            // docs/FIREBASE.md if the team later decides they are.
             versionNameSuffix = "-debug"
             isMinifyEnabled = false
         }

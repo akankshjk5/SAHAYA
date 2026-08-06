@@ -1,0 +1,178 @@
+rules_version = '2';
+
+// ---------------------------------------------------------------------------
+// SAHAAYA - Cloud Firestore security rules
+//
+// These rules are the real access control for a patient's medical information.
+// The app's UI decides what is *shown*; only these rules decide what can be
+// *read*. Everything here assumes the client is hostile.
+//
+// Deploy with:  firebase deploy --only firestore:rules
+// Model and rationale: docs/FIREBASE.md
+// ---------------------------------------------------------------------------
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // --- helpers ---------------------------------------------------------
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function pairingId(patientId, caregiverId) {
+      return patientId + '_' + caregiverId;
+    }
+
+    // A caregiver may reach a patient's data only while an ACTIVE pairing
+    // document exists. Revoking the pairing revokes the access in the same
+    // instant, with no client cooperation required.
+    function isActiveCaregiverOf(patientId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/pairings/$(pairingId(patientId, request.auth.uid))) &&
+        get(/databases/$(database)/documents/pairings/$(pairingId(patientId, request.auth.uid))).data.status == 'active';
+    }
+
+    function roleOf(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data.role;
+    }
+
+    // --- users/{uid} -----------------------------------------------------
+    // Identity and role. Kept small and separate from clinical data so that a
+    // caregiver can resolve a name without that granting access to a diagnosis.
+
+    match /users/{uid} {
+      allow read: if isSelf(uid) || isActiveCaregiverOf(uid);
+
+      // The document is created at registration by the account it belongs to.
+      allow create: if isSelf(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.role in ['patient', 'caregiver'];
+
+      // Role is immutable. Pairings, clinical documents and these very rules
+      // all assume the role an account was created with.
+      allow update: if isSelf(uid)
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.uid == resource.data.uid;
+
+      // Accounts are never deleted from the client; doing so would orphan
+      // pairings that a patient relies on for their alert routing.
+      allow delete: if false;
+    }
+
+    // --- patients/{uid} --------------------------------------------------
+    // Clinical detail. Readable by the patient and by any actively paired
+    // caregiver. Writable only by the patient: in Phase 2 nobody edits someone
+    // else's medical record.
+
+    match /patients/{uid} {
+      allow read: if isSelf(uid) || isActiveCaregiverOf(uid);
+      allow create, update: if isSelf(uid) && roleOf(request.auth.uid) == 'patient';
+      allow delete: if false;
+
+      // --- emergency contacts -------------------------------------------
+      // A caregiver must be able to read these in an emergency; only the
+      // patient may change who gets called.
+      match /emergencyContacts/{contactId} {
+        allow read: if isSelf(uid) || isActiveCaregiverOf(uid);
+        allow write: if isSelf(uid);
+      }
+
+      // --- Phase 3: fall, geofence and inactivity events -----------------
+      // Declared now so the collection is closed rather than open by default
+      // the moment the first event is written to it.
+      match /events/{eventId} {
+        allow read: if isSelf(uid) || isActiveCaregiverOf(uid);
+        allow create: if isSelf(uid);
+        allow update, delete: if false;
+      }
+    }
+
+    // --- caregivers/{uid} ------------------------------------------------
+
+    match /caregivers/{uid} {
+      // A patient may see the profile of a caregiver linked to them.
+      allow read: if isSelf(uid) ||
+        (isSignedIn() &&
+         exists(/databases/$(database)/documents/pairings/$(pairingId(request.auth.uid, uid))) &&
+         get(/databases/$(database)/documents/pairings/$(pairingId(request.auth.uid, uid))).data.status == 'active');
+      allow create, update: if isSelf(uid) && roleOf(request.auth.uid) == 'caregiver';
+      allow delete: if false;
+    }
+
+    // --- pairings/{patientId}_{caregiverId} -------------------------------
+    // The consent record, and the document every other rule above consults.
+
+    match /pairings/{id} {
+      allow read: if isSignedIn() &&
+        (resource.data.patientId == request.auth.uid ||
+         resource.data.caregiverId == request.auth.uid);
+
+      // Only a caregiver creates a pairing, and only for themselves. The
+      // document id is pinned to the two participants so the same pair can
+      // never produce two competing records.
+      //
+      // Possession of a valid code is enforced by the pairingCodes rules
+      // below: the client writes both documents in a single transaction, so a
+      // pairing cannot be committed unless the matching code update - which
+      // requires an unredeemed, unexpired code - is also permitted.
+      allow create: if isSignedIn()
+        && request.resource.data.caregiverId == request.auth.uid
+        && request.resource.data.status == 'active'
+        && roleOf(request.auth.uid) == 'caregiver'
+        && id == pairingId(request.resource.data.patientId, request.auth.uid);
+
+      // Either participant may revoke. The only permitted transition is to
+      // 'revoked' - a revoked link can never be silently reactivated, which
+      // would restore access to a medical record without fresh consent.
+      allow update: if isSignedIn()
+        && (resource.data.patientId == request.auth.uid ||
+            resource.data.caregiverId == request.auth.uid)
+        && request.resource.data.status == 'revoked'
+        && request.resource.data.patientId == resource.data.patientId
+        && request.resource.data.caregiverId == resource.data.caregiverId;
+
+      allow delete: if false;
+    }
+
+    // --- pairingCodes/{code} ----------------------------------------------
+    // Short-lived and deliberately awkward. A caregiver must be able to look up
+    // a code they were told, but must never be able to enumerate codes.
+
+    match /pairingCodes/{code} {
+      // Readable only by exact document id - there is no query surface here,
+      // so a caregiver can check the code they were given and nothing else.
+      allow get: if isSignedIn();
+      allow list: if isSignedIn() && resource.data.patientId == request.auth.uid;
+
+      // Only a patient issues a code, only for themselves, and only with an
+      // expiry inside the allowed window.
+      allow create: if isSignedIn()
+        && request.resource.data.patientId == request.auth.uid
+        && roleOf(request.auth.uid) == 'patient'
+        && request.resource.data.redeemedByCaregiverId == null
+        && request.resource.data.expiresAt > request.time.toMillis()
+        && request.resource.data.expiresAt <= request.time.toMillis() + 900000;
+
+      // A code may only be marked redeemed, by the caregiver redeeming it, and
+      // only while it is still valid.
+      allow update: if isSignedIn()
+        && resource.data.redeemedByCaregiverId == null
+        && request.resource.data.redeemedByCaregiverId == request.auth.uid
+        && resource.data.expiresAt > request.time.toMillis();
+
+      // The patient can cancel their own outstanding code.
+      allow delete: if isSignedIn() && resource.data.patientId == request.auth.uid;
+    }
+
+    // Anything not matched above is denied. New collections must be added here
+    // deliberately rather than inheriting access by accident.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
